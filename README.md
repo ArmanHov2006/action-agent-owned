@@ -40,7 +40,7 @@ Four details, each covered by a test:
 
 - **The page text comes only from `role:"tool"` messages**, the text a tool actually fetched. Assistant messages are left out, so a number the model invents cannot match its own claim.
 - **Digit-boundary matching.** A plain substring check matched `50` inside `150`. Now a number must not have another digit right before or after it. The failing test (`efdf108`) was committed before the fix (`34eabec`).
-- **A number must stand next to its label.** Digit boundaries were not enough: a made-up row with 289 reviews and a rating of 5 passed on a page where 289 was the price and 5 was the end of "out of 5 stars". Now a review count must come right before "ratings" or "reviews", and a rating right before "out of 5" or "/5". Values are compared as numbers, so `18200` matches `18.2K`.
+- **A number must stand next to its label.** Digit boundaries were not enough: a made-up row with 289 reviews and a rating of 5 passed on a page where 289 was the price and 5 was the end of "out of 5 stars". Now a review count must come right before "ratings" or "reviews", and a rating right before "out of 5" or "/5". Prices and dates are taken out first, so the 4/5 in `4/5/2026` is not a rating. Values are compared as numbers, so `18200` matches `18.2K`.
 - **Same-domain check.** A row survives only if its `source_url` host matches the fetched page's host. Otherwise correct numbers credited to the wrong site would pass.
 
 ### Rows are judged whole, and empty limits fail closed
@@ -138,7 +138,7 @@ The accessory row is dropped because its numbers are not in the page text. The s
 - The agent and the judge are not connected. The agent returns no collected rows and no `page_url`, so the judge would fail every agent run at layer 0.
 - Layer 0 checks only `review_count` and `rating`. A row with neither field passes layer 0 if its site matches, and the number gate then rejects it. A row with no `source_url` makes layer 0 raise `KeyError`, unless its numbers are missing from the page text.
 - Layer 0 does not know which product a number belongs to. If the page also shows another product's "5.0 out of 5", or one reviewer's, a made-up rating of 5 still passes.
-- Labels are matched in plain English text on one line. A page that writes `Reviews: 250`, or splits the number and its label with HTML tags, gets its honest rows dropped.
+- Labels are matched in plain English text on one line. A page that writes `Reviews: 250`, or splits the number and its label with HTML tags, gets its honest rows dropped. `18 250 reviews`, with a space inside the number, is read as 250.
 - Hosts are compared as text, so `www.amazon.ca` and `amazon.ca` count as different sites.
 - The goal parser reads numbers written before `reviews`, `ratings`, `stars` or `out of 5`, always as minimums. If it can read one limit but not another (`two hundred reviews and 4 stars`), only the one it read is checked.
 - The judge's own LLM call (`judge_runs`) has no retry.

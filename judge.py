@@ -12,9 +12,9 @@ load_dotenv()
 
 # A number only counts as a field when it stands next to that field's label.
 # "$289.00" is not a review count, and the 5 in "out of 5" is not a rating.
-COUNT = (r"(?<![\d.,$])(\d[\d,]*(?:\.\d+(?=[ \t]*[km]))?(?:[ \t]*[km])?)\+?[ \t]+"
+COUNT = (r"(?<![\d.,$/])(?<!out of )(\d[\d,]*(?:\.\d+(?=[ \t]*[km]))?(?:[ \t]*[km])?)\+?[ \t]+"
          r"(?:(?:global|customer|verified|total|user)[ \t]+)*(?:ratings|reviews?)\b")
-RATING = r"(?<![\d.,$])(\d+(?:\.\d+)?)[ \t]*(?:out of|/)[ \t]*5(?![\d.])"
+RATING = r"(?<![\d.,$])(\d+(?:\.\d+)?)[ \t]*(?:out of|/)[ \t]*5(?!\d|\.\d)"
 PAGE_PATTERNS = {"review_count": COUNT, "rating": RATING}
 
 def parse_thresholds(goal):
@@ -34,7 +34,7 @@ def to_number(num):
     if isinstance(num, (int, float)):
         return float(num)
     s = str(num).lower().replace(",", "")
-    m = re.search(r"(-?\d+(?:\.\d+)?)(?:[ \t]*([km])(?![a-z]))?", s)
+    m = re.search(r"(-?\d+(?:\.\d+)?)(?:\s*([km])(?![a-z]))?", s)
     if not m:
         return None
     return float(m.group(1)) * {"k": 1_000, "m": 1_000_000}.get(m.group(2), 1)
@@ -133,13 +133,21 @@ JUDGE_SYSTEM_PROMPT_R9 = (
     "Output nothing outside the JSON."
 )
 
+def _page_text(raw):
+    # The page in lower case with single plain spaces (HTML is full of \u00a0), and
+    # with a "|" for each price and date: their digits ("$ 289 Reviews", "4/5/2026")
+    # could pass for a count or a rating.
+    page = re.sub(r"[ \t\u00a0]+", " ", raw.lower())
+    page = re.sub(r"[$€£] ?\d[\d.,]*", "|", page)
+    return re.sub(r"\d+ ?/ ?\d+ ?/ ?\d+", "|", page)
+
 def _grounded_in(field, value, raw):
     # Compare with the numbers the page gives for this field, not with any
     # digits on the page. A made-up 289 must not ground on a price of $289.00.
     number = to_number(value)
     if number is None:
         return False
-    on_page = [to_number(n) for n in re.findall(PAGE_PATTERNS[field], raw.lower())]
+    on_page = [to_number(n) for n in re.findall(PAGE_PATTERNS[field], _page_text(raw))]
     return any(math.isclose(number, n) for n in on_page)
 
 def domain_of(url):

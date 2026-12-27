@@ -64,14 +64,17 @@ def test_scheme_differs_same_host_survives():
 
 
 def _page_run(review_count, rating):
-    # A page with honest numbers (18.2K ratings, 4.6 stars) and two decoys:
-    # a 289 that is a price and a 5 that is only the end of "out of 5 stars".
+    # A page with honest numbers (18.2K ratings, 4.6 stars) and decoys: a 289 that
+    # is a price, a 5 that is only the end of "out of 5", and dates with 4/5 in them.
     return {
         "goal": ">=200 reviews and >=4.5 stars",
         "collected": [{"review_count": review_count, "rating": rating,
                        "source_url": "amazon.ca/dp/PRODUCT"}],
         "collected_raw": ("ErgoDesk Pro\n4.6 out of 5 stars\n18.2K global ratings\n"
-                          "Price: $289.00\nReviews\n5 star 72%"),
+                          "Price: $289.00\nReviews\n5 star 72%\n"
+                          "$\u00a0289 Reviews\n289 $4.99 reviews\n"
+                          "4.6 out of  5 ratings\n4.6/5 ratings\n"
+                          "Reviewed on 4/5/2026\nUpdated 2026 / 4 / 5"),
         "page_url": "amazon.ca/dp/PRODUCT",
     }
 
@@ -81,6 +84,8 @@ def _page_run(review_count, rating):
     (289, 4.6),     # the price passed off as a review count
     ("18.2K", 5),   # the end of "out of 5" passed off as a rating
     (4.6, 4.6),     # the rating passed off as a review count
+    (5, 4.6),       # the end of "out of 5" passed off as a review count
+    ("18.2K", 4),   # the 4/5 in a date passed off as a rating
 ])
 def test_number_from_another_field_does_not_ground(review_count, rating):
     result = provenance_filter(_page_run(review_count, rating))
@@ -89,11 +94,15 @@ def test_number_from_another_field_does_not_ground(review_count, rating):
 
 @pytest.mark.parametrize("review_count, rating", [
     ("18.2K", 4.6), (18200, "4.6"), ("18.2K ratings", "4.6 out of 5"),
+    ("18.2\u00a0K", 4.6),
 ])
 def test_real_numbers_ground_however_they_are_written(review_count, rating):
     run = _page_run(review_count, rating)
     assert provenance_filter(run)["pass"] is True
     assert judge(run)["correct"] is True
+    # The same with non-breaking spaces, which HTML is full of, and in a sentence.
+    for page in (run["collected_raw"].replace(" ", "\u00a0"), "Rated 4.6 out of 5. 18.2K ratings."):
+        assert provenance_filter({**run, "collected_raw": page})["pass"] is True
 
 
 if __name__ == "__main__":
