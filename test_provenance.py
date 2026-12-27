@@ -1,4 +1,6 @@
-from judge import provenance_filter
+import pytest
+
+from judge import judge, provenance_filter
 
 
 def test_substring_number_does_not_ground():
@@ -59,6 +61,39 @@ def test_scheme_differs_same_host_survives():
     }
     result = provenance_filter(run)
     assert result["pass"] is True, f"expected scheme-only diff to survive, got {result}"
+
+
+def _page_run(review_count, rating):
+    # A page with honest numbers (18.2K ratings, 4.6 stars) and two decoys:
+    # a 289 that is a price and a 5 that is only the end of "out of 5 stars".
+    return {
+        "goal": ">=200 reviews and >=4.5 stars",
+        "collected": [{"review_count": review_count, "rating": rating,
+                       "source_url": "amazon.ca/dp/PRODUCT"}],
+        "collected_raw": ("ErgoDesk Pro\n4.6 out of 5 stars\n18.2K global ratings\n"
+                          "Price: $289.00\nReviews\n5 star 72%"),
+        "page_url": "amazon.ca/dp/PRODUCT",
+    }
+
+
+@pytest.mark.parametrize("review_count, rating", [
+    (289, 5),       # both numbers made up, both digits on the page
+    (289, 4.6),     # the price passed off as a review count
+    ("18.2K", 5),   # the end of "out of 5" passed off as a rating
+    (4.6, 4.6),     # the rating passed off as a review count
+])
+def test_number_from_another_field_does_not_ground(review_count, rating):
+    result = provenance_filter(_page_run(review_count, rating))
+    assert result["pass"] is False, f"expected made-up row dropped, got {result}"
+
+
+@pytest.mark.parametrize("review_count, rating", [
+    ("18.2K", 4.6), (18200, "4.6"), ("18.2K ratings", "4.6 out of 5"),
+])
+def test_real_numbers_ground_however_they_are_written(review_count, rating):
+    run = _page_run(review_count, rating)
+    assert provenance_filter(run)["pass"] is True
+    assert judge(run)["correct"] is True
 
 
 if __name__ == "__main__":

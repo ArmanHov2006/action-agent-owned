@@ -10,28 +10,34 @@ JUDGMENT_FIELDS = {"source_url"}   # whitelist: only these keys reach the LLM
 
 load_dotenv()
 
+# A number only counts as a field when it stands next to that field's label.
+# "$289.00" is not a review count, and the 5 in "out of 5" is not a rating.
+COUNT = (r"(?<![\d.,$])(\d[\d,]*(?:\.\d+(?=[ \t]*[km]))?(?:[ \t]*[km])?)\+?[ \t]+"
+         r"(?:(?:global|customer|verified|total|user)[ \t]+)*(?:ratings|reviews?)\b")
+RATING = r"(?<![\d.,$])(\d+(?:\.\d+)?)[ \t]*(?:out of|/)[ \t]*5(?![\d.])"
+PAGE_PATTERNS = {"review_count": COUNT, "rating": RATING}
+
 def parse_thresholds(goal):
     thr = {}                         # empty dict, fill as you find things
+    goal = goal.lower()
 
-    m = re.search(r"(\d+) reviews", goal)
-    if m:  thr["review_count"] = float(m.group(1))
+    m = re.search(COUNT, goal)
+    if m:  thr["review_count"] = to_number(m.group(1))
 
-    m = re.search(r"(\d+\.?\d*) stars", goal)
-    if m:  thr["rating"] = float(m.group(1))
+    m = re.search(RATING, goal) or re.search(r"(\d+(?:\.\d+)?)\+? stars", goal)
+    if m:  thr["rating"] = to_number(m.group(1))
 
     return thr
 
 def to_number(num):
-    s = str(num).lower().replace(",", "").replace("$", "")
+    # First number in the text: "18.2K reviews" -> 18200, "4.6 out of 5" -> 4.6.
     if isinstance(num, (int, float)):
         return float(num)
-    elif re.search(r"\d+k", s):
-        return float(s.replace("k", "")) * 1000
-    elif re.search(r"\d+m", s):
-        return float(s.replace("m", "")) * 1000000
-    elif re.search(r"\d+\.?\d*", s):
-        return float(s)
-    return None
+    s = str(num).lower().replace(",", "")
+    m = re.search(r"(-?\d+(?:\.\d+)?)(?:[ \t]*([km])(?![a-z]))?", s)
+    if not m:
+        return None
+    return float(m.group(1)) * {"k": 1_000, "m": 1_000_000}.get(m.group(2), 1)
 
 def extract_fields(data: list[dict]) -> list[dict]:
     # One candidate per row, index-aligned to data. No merge: each row is
@@ -127,11 +133,14 @@ JUDGE_SYSTEM_PROMPT_R9 = (
     "Output nothing outside the JSON."
 )
 
-def _grounded_in(value, raw):
-    # Plain "in" substring check lets "50" match inside "150". Require the
-    # number not be flanked by more digits, so it can't hide inside a longer one.
-    pattern = r"(?<!\d)" + re.escape(str(value)) + r"(?!\d)"
-    return re.search(pattern, raw) is not None
+def _grounded_in(field, value, raw):
+    # Compare with the numbers the page gives for this field, not with any
+    # digits on the page. A made-up 289 must not ground on a price of $289.00.
+    number = to_number(value)
+    if number is None:
+        return False
+    on_page = [to_number(n) for n in re.findall(PAGE_PATTERNS[field], raw.lower())]
+    return any(math.isclose(number, n) for n in on_page)
 
 def domain_of(url):
     if url.startswith("https://"):
@@ -149,8 +158,7 @@ def provenance_filter(run):
     raw = run.get("collected_raw", "")
     survivors = []
     for row in run["collected"]:
-        values = [row[k] for k in ("review_count", "rating") if k in row]
-        grounded = all(_grounded_in(value, raw) for value in values)
+        grounded = all(_grounded_in(k, row[k], raw) for k in PAGE_PATTERNS if k in row)
         if grounded and domain_of(row["source_url"]) == domain_of(page_url):
             survivors.append(row)
     if not survivors:

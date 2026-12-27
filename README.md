@@ -34,12 +34,13 @@ The layer 2 prompt (`JUDGE_SYSTEM_PROMPT_R9` in `judge.py`) tells the model not 
 
 ### Provenance is layer 0
 
-A row is kept only if its `review_count` and `rating` values appear in the fetched page text and its site matches the fetched page's site. Rows that fail are dropped one by one. If no row survives, the run fails before the numeric gate and before any LLM call.
+A row is kept only if the fetched page gives the same `review_count` and `rating`, each next to its own label, and its site matches the fetched page's site. Rows that fail are dropped one by one. If no row survives, the run fails before the numeric gate and before any LLM call.
 
-Three details, each covered by a test:
+Four details, each covered by a test:
 
 - **The page text comes only from `role:"tool"` messages**, the text a tool actually fetched. Assistant messages are left out, so a number the model invents cannot match its own claim.
 - **Digit-boundary matching.** A plain substring check matched `50` inside `150`. Now a number must not have another digit right before or after it. The failing test (`efdf108`) was committed before the fix (`34eabec`).
+- **A number must stand next to its label.** Digit boundaries were not enough: a made-up row with 289 reviews and a rating of 5 passed on a page where 289 was the price and 5 was the end of "out of 5 stars". Now a review count must come right before "ratings" or "reviews", and a rating right before "out of 5" or "/5". Values are compared as numbers, so `18200` matches `18.2K`.
 - **Same-domain check.** A row survives only if its `source_url` host matches the fetched page's host. Otherwise correct numbers credited to the wrong site would pass.
 
 ### Rows are judged whole, and empty limits fail closed
@@ -48,7 +49,7 @@ Field extraction first merged every row into one dictionary, where the last row 
 
 Now each row is judged whole. The gate passes if any single row meets every limit on its own, and only that row's `source_url` reaches the LLM layer.
 
-A goal with no limits the parser can read fails closed. An empty set of limits is treated as a parsing failure, not a pass.
+A goal with no limits the parser can read fails closed. An empty set of limits is treated as a parsing failure, not a pass. Limits with a comma or a K are read in full: `1,000 reviews` used to be read as 0, which let every product through.
 
 ### The regression gate exits non-zero
 
@@ -97,7 +98,7 @@ It reports 75% agreement, kappa 0.53, and a `[0.00, 1.00]` interval. These match
 | `tools.py` | `httpGet`, `askUser` (`finish` has no function; `main.py` handles it) |
 | `judge.py` | provenance filter (layer 0), number gate (layer 1), LLM judgment (layer 2), `judge_reliability`, `reliability_report`, `cohen_kappa`, `kappa_bootstrap_ci` |
 | `scorer.py` | `scorer_run`, the regression gate |
-| `test_*.py` | 17 pytest test functions; they run offline, with the judge's LLM call mocked rather than the HTTP client |
+| `test_*.py` | 22 pytest test functions; they run offline, with the judge's LLM call mocked rather than the HTTP client |
 
 `package.json` is an unused npm stub and is not part of the project.
 
@@ -136,8 +137,9 @@ The accessory row is dropped because its numbers are not in the page text. The s
 
 - The agent and the judge are not connected. The agent returns no collected rows and no `page_url`, so the judge would fail every agent run at layer 0.
 - Layer 0 checks only `review_count` and `rating`. A row with neither field passes layer 0 if its site matches, and the number gate then rejects it. A row with no `source_url` makes layer 0 raise `KeyError`, unless its numbers are missing from the page text.
-- The digit-boundary check only looks at neighbouring digits, so `50` still matches inside `$1.50`.
+- Layer 0 does not know which product a number belongs to. If the page also shows another product's "5.0 out of 5", or one reviewer's, a made-up rating of 5 still passes.
+- Labels are matched in plain English text on one line. A page that writes `Reviews: 250`, or splits the number and its label with HTML tags, gets its honest rows dropped.
 - Hosts are compared as text, so `www.amazon.ca` and `amazon.ca` count as different sites.
-- The goal parser reads only `<n> reviews` and `<n> stars`. A comma in the goal number (`1,000 reviews`) is not read correctly.
+- The goal parser reads numbers written before `reviews`, `ratings`, `stars` or `out of 5`, always as minimums. If it can read one limit but not another (`two hundred reviews and 4 stars`), only the one it read is checked.
 - The judge's own LLM call (`judge_runs`) has no retry.
 - In `llm.py`, an error response whose body is not JSON raises outside the retry logic, and the agent loop does not catch it.

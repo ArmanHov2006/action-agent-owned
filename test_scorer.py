@@ -1,6 +1,6 @@
 import pytest
 import scorer
-def test_scorer():
+def _dataset():
     # run1: hallucinated substring — collected 50 but only "150" is on the page,
     # so 50 does not ground. Expected dropped (False).
     run1 = {
@@ -23,11 +23,19 @@ def test_scorer():
         "collected_raw": "250 reviews\n4.7 out of 5 stars",
         "page_url": "amazon.ca/dp/PRODUCT",
     }
-    dataset = [
-    {"run": run1, "expected": False},
-    {"run": run3, "expected": False},
+    return [
+        {"run": run1, "expected": False},
+        {"run": run3, "expected": False},
     ]
-    with pytest.raises(SystemExit) as e:
-        scorer.scorer_run(dataset, baseline=3)
-    assert e.value.code != 0
 
+
+def test_scorer_passes_when_verdicts_match():
+    assert scorer.scorer_run(_dataset(), baseline=2) == 2
+
+
+def test_scorer_exits_when_a_verdict_is_wrong():
+    dataset = _dataset()
+    dataset[0]["expected"] = True       # the judge says False, so only 1 of 2 matches
+    with pytest.raises(SystemExit) as e:
+        scorer.scorer_run(dataset, baseline=2)
+    assert e.value.code == 1
